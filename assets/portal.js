@@ -45,6 +45,7 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
     const selected = new Set();
     for (const o of options) {
       const b = el("button", {type: "button", className: "pr-chip", textContent: format(o)});
+      b.title = format(o);
       b.setAttribute("aria-pressed", "false");
       b.onclick = () => {
         selected.has(o) ? selected.delete(o) : selected.add(o);
@@ -58,6 +59,16 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
     return root;
   }
 
+  // Table cell: one line, cut with "…" if too long, full text on hover
+  function cell(v) {
+    const text = v == null ? "" : typeof v === "number" ? v.toLocaleString() : String(v);
+    return el("span", {className: "pr-cell", textContent: text, title: text});
+  }
+
+  // Inputs.table `format` for every column; `special` converts values first (ids → names...)
+  const tableFormat = (columns, special = {}) =>
+    Object.fromEntries(columns.map(c => [c, v => cell(special[c] ? special[c](v) : v)]));
+  
   // Toggle buttons for short lists, a scrolling multi-select for very long ones
   const choiceInput = (opts, o) => opts.length <= 40
     ? chips(opts, o)
@@ -692,7 +703,7 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
   return {
     asArray, str, num, isDate, escapeHtml, unique, CANADA, PREVIEW_ROWS,
     normalizeColumns, prepareRows, filterForm, matches,
-    button, chips, rangeSlider, stack,
+    button, chips, rangeSlider, stack, cell, tableFormat,
     createMap, fillPopup, drawMarkers, freezerDiagram,
     paramsForm, codePanels, assignRows, csvDownload,
     parseProjects, loadDatatypeMeta, datatypeSummary, projectsTable, datatypesTable
