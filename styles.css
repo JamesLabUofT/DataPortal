@@ -87,6 +87,13 @@ form[class*="oi-"] table th { white-space: nowrap; }
 .leaflet-popup-content { overflow-wrap: anywhere; }
 pre.sourceCode { overflow-x: auto; }
 
+/* Small screens: stack the filter column above the map and table */
+@media (max-width: 768px) {
+  .columns > .column { width: 100% !important; display: block; }
+  .columns > .column[style*="width:3%"] { display: none; }   /* the spacer column */
+  .columns > .column:first-child { margin-bottom: 1.5rem; }  /* space between filters and map */
+}
+
 /* Tables: full text on one line; scroll sideways when wider than the space */
 form[class*="oi-"]:has(> table) { max-width: 100%; overflow-x: auto; }
 form[class*="oi-"] table td,
