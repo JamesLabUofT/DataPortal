@@ -14,12 +14,47 @@ shared: # REQUIRED
   date: Measurement_date
   project_id: Project_IDs
 
+lookups:
+  Components: # new column added to every row
+    from: Protocol # filled in from this column's value
+    values:
+      NG-CFFDRS 2024:
+        [
+          Bryoid,
+          CanopyTree,
+          CoarseWoodyDebris,
+          FineWoodyDebris,
+          ForestFloor,
+          Herb,
+          LowerCanopy,
+          LowShrub,
+          ShrubLayer,
+          SubcanopyTree,
+          TreeRegen,
+          UpperCanopy,
+        ]
+      NG-CFFDRS 2022:
+        [
+          Canopy_trees_and_snags,
+          Coarse_woody_debris,
+          Fine_and_Small_woody_debris,
+          Subcanopy_trees_and_shrubs,
+          Surface_Fuel_Plot,
+          Tree_regeneration,
+        ]
+      Slash Depth: [SlashDepth]
+      # one line per protocol; use the exact folder names from the server/
+
 # ── Data-type-specific columns (all optional) ──
 columns:
   Protocol:
     type: category
     filter: multiselect
     description: Protocol used to acquire data
+  Components: #Optional, add this column to the csv if you need to overwrite the default values from the protocol (above)
+    type: list # several values in one cell, separated by ";"
+    filter: multiselect
+    label: Measured information
 
 # ── Display (optional) ────────────────────────────────────
 display:
@@ -28,24 +63,16 @@ display:
 
 # ── Data access: code chunk generation ────────────────────
 access:
-  params: # inputs the user picks; values appear in the chunk
-    product:
-      label: Measured information
-      type: select
-      options:
-        [
-          TreeRegen,
-          ForestFloor,
-          FineWoodyDebris,
-          CoarseWoodyDebris,
-          Bryoid,
-          LowShrub,
-          Herb,
-          SubcanopyTree,
-          CanopyTree,
-          ShrubLayer,
-          LowerCanopy,
-          UpperCanopy,
-          SlashDepth,
-        ]
-      default: CanopyTree
+  params:
+    components:
+      label: Information to pull
+      type: multiselect # toggle buttons; options are filled in from the data
+      per_row: Components # only pull a component for rows that have it
+    dest_dir:
+      label: Destination folder on the server
+      type: text
+      default: ~/veg_pull
+  templates:
+    - label: Bash
+      file: template.sh
+      language: bash

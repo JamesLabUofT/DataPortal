@@ -31,12 +31,12 @@ BBOX <- list(lat = c(41, 70), lon = c(-141, -52))
 
 SHARED_KEYS    <- c("datapoint_name", "plot", "site", "lat", "lon", "date", "project_id")
 JOIN_KEYS      <- c("plot", "year", "datapoint_name")
-COLUMN_TYPES   <- c("category", "text", "number", "date", "boolean", "path")
+COLUMN_TYPES   <- c("category", "text", "number", "date", "boolean", "path", "list")
 FILTERS        <- c("select", "multiselect", "range", "search", "checkbox", "none")
 VISIBILITY     <- c("public", "hidden")
-PARAM_TYPES    <- c("select", "text", "number", "checkbox")
+PARAM_TYPES    <- c("select", "text", "number", "checkbox", "multiselect")
 DEFAULT_FILTER <- c(category = "multiselect", text = "search", number = "range",
-                    date = "range", boolean = "checkbox", path = "none")
+                    date = "range", boolean = "checkbox", path = "none", list = "multiselect")
 
 # Text that means "missing" in columns that must hold a number, date, coordinate or ID.
 # In category and text columns, "NA" is kept as a value in its own right.
@@ -387,6 +387,8 @@ read_datatype <- function(dir, plots) {
   s <- composed$s
   d <- composed$d
   
+  d <- apply_lookups(s, d, yml_path, dir)
+
   # -- shared mapping
   smap <- check_mapping(s$shared, SHARED_KEYS, d, yml_path, "shared")
   
@@ -529,6 +531,9 @@ read_datatype <- function(dir, plots) {
     if (!(pr$type %||% "") %in% PARAM_TYPES) {
       err(yml_path, glue("access.params.{p}: type must be one of {toString(PARAM_TYPES)}"))
     }
+    if (!is.null(pr$per_row) && !pr$per_row %in% names(d)) {
+      err(yml_path, glue('access.params.{p}: per_row column "{pr$per_row}" is not a column'))
+    }
     if (identical(pr$type, "select") && !is.null(pr$default) && !pr$default %in% pr$options) {
       err(yml_path, glue('access.params.{p}: default "{pr$default}" is not one of the options'))
     }
@@ -536,6 +541,28 @@ read_datatype <- function(dir, plots) {
 
   list(id = id, dir = dir, schema = s, smap = smap, data = d,
        colspec = colspec, links = links)
+}
+
+# lookups: NewColumn: {from: Col, values: {value: [a, b], ...}}
+# Adds NewColumn = "a;b" based on Col. A filled cell in the CSV's own NewColumn wins.
+apply_lookups <- function(s, d, yml_path, dir) {
+  for (name in names(s$lookups %||% list())) {
+    lk   <- s$lookups[[name]]
+    from <- lk$from %||% ""
+    if (!from %in% names(d)) {
+      err(yml_path, glue('lookups.{name}: `from` column "{from}" is not in the CSV.{suggest(from, names(d))}'))
+      next
+    }
+    table <- map_chr(lk$values %||% list(), \(v) paste(unlist(v), collapse = ";"))
+    key <- d[[from]]
+    unknown <- !is.na(key) & !key %in% names(table)
+    for (u in unique(key[unknown])) {
+      warn(dir, glue('lookups.{name}: no entry for {from} = "{u}", so those rows get no {name} ({rows_at(d, unknown & key == u)})'))
+    }
+    own <- if (name %in% names(d)) d[[name]] else NA_character_
+    d[[name]] <- coalesce(own, unname(table[key]))
+  }
+  d
 }
 
 # ---- 5. Projects ----------------------------------------------------------------
@@ -697,13 +724,23 @@ datatype_meta <- function(x) {
     list(label = t$label %||% t$file, language = t$language %||% "bash",
          text = if (file_exists(f)) read_file(f) else NULL)
   })
+  
+  params <- s$access$params %||% list()
+  for (k in names(params)) {
+    p <- params[[k]]
+    if (identical(p$type, "multiselect") && is.null(p$options) && !is.null(p$per_row)) {
+      vals <- unlist(str_split(na.omit(x$data[[p$per_row]]), ";"))
+      params[[k]]$options <- sort(unique(str_trim(vals[vals != ""])))
+    }
+  }
+
   list(id = x$id, name = s$name, description = s$description, contact = s$contact,
        shared_labels = as.list(smap),
        columns = filter(x$colspec, visibility != "internal"),
        display = compact(list(table = to_out(s$display$table %||% character()),
                                       popup = popup,
                                       freezer = s$display$freezer)),
-       params = s$access$params %||% list(), templates = templates)
+       params = params, templates = templates)
 }
 
 write_navbar <- function(projects, datatypes) {

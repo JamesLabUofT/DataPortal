@@ -20,6 +20,11 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
   const PREVIEW_ROWS = 5;
   const CANADA = leaflet ? leaflet.latLngBounds([41, -141], [70, -52]) : null;
 
+  // "a;b" or ["a","b"] -> ["a","b"]
+  const listOf = v => Array.isArray(v) ? v
+    : String(v ?? "").split(";").map(s => s.trim()).filter(Boolean);
+  const pretty = v => String(v).replace(/_/g, " ");
+
     // ---- Small input components --------------------------------------------------
   // Each returns an element with a `value` and fires "input" events, like Observable Inputs,
   // so they work with viewof and Inputs.form.
@@ -38,15 +43,15 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
   }
 
   // Toggle buttons that wrap to the available width; value = selected options
-  function chips(options, {label, format = String} = {}) {
+  function chips(options, {label, format = String, value = []} = {}) {
     const root = el("div", {className: "pr-field"});
     if (label) root.append(el("div", {className: "pr-label", textContent: label}));
     const wrap = el("div", {className: "pr-chips"});
-    const selected = new Set();
+    const selected = new Set(asArray(value));
     for (const o of options) {
       const b = el("button", {type: "button", className: "pr-chip", textContent: format(o)});
       b.title = format(o);
-      b.setAttribute("aria-pressed", "false");
+      b.setAttribute("aria-pressed", String(selected.has(o)));
       b.onclick = () => {
         selected.has(o) ? selected.delete(o) : selected.add(o);
         b.setAttribute("aria-pressed", String(selected.has(o)));
@@ -168,6 +173,7 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
         date_end:   r.date_end   ? new Date(r.date_end)   : null
       };
       for (const c of cols) if (c.type === "number") d[c.column] = num(r[c.column]);
+      for (const c of cols) if (c.type === "list") d[c.column] = listOf(r[c.column]);
 
       // Bounding box -> Leaflet [[south, west], [north, east]], or null
       const bb = ["bbox_south", "bbox_west", "bbox_north", "bbox_east"].map(k => num(r[k]));
@@ -196,9 +202,11 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
 
     for (const c of filterCols) {
       const label = c.label + (c.units ? ` (${c.units})` : "");
-      if (c.filter === "multiselect") {
-        const opts = c.values.length ? c.values : unique(data, c.column);
-        inputs[c.column] = choiceInput(opts, {label});
+            if (c.filter === "multiselect") {
+        const opts = c.values.length ? c.values
+          : c.type === "list" ? [...new Set(data.flatMap(d => listOf(d[c.column])))].sort()
+          : unique(data, c.column);
+        inputs[c.column] = choiceInput(opts, {label, format: c.type === "list" ? pretty : String});
       } else if (c.filter === "select" || c.filter === "checkbox") {
         inputs[c.column] = Inputs.select([null, ...unique(data, c.column)], {label, format: v => v ?? "(any)"});
       } else if (c.filter === "search") {
@@ -226,7 +234,8 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
       if (fv == null) continue;   // no control for this column (e.g. a single value)
       switch (c.filter) {
         case "multiselect":
-          if (fv.length && !fv.includes(v)) return false; break;
+          if (fv.length && !(Array.isArray(v) ? fv.some(x => v.includes(x)) : fv.includes(v))) return false;
+          break;
         case "select": case "checkbox":
           if (v !== fv) return false; break;
         case "search":
@@ -366,6 +375,7 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
       inputs[key] =
         s.type === "select"   ? Inputs.select(asArray(s.options), {label, value: s.default}) :
         s.type === "number"   ? Inputs.number({label, value: s.default}) :
+        s.type === "multiselect" ? chips(asArray(s.options), {label, format: pretty, value: asArray(s.default)}) :
         s.type === "checkbox" ? Inputs.toggle({label, value: !!s.default}) :
                                 Inputs.text({label, value: s.default ?? ""});
     }
@@ -386,6 +396,8 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
         ? Inputs.radio(templates.map(t => t.label), {label: "Language", value: templates[0].label})
         : null;
 
+      const grouped = Object.entries(m.params ?? {}).filter(([, s]) => s.type === "multiselect" && s.per_row);
+      const avail = el("div", {className: "pr-avail"});
       const codeEl = html`<code></code>`;
       const pre    = html`<pre class="sourceCode" style="margin-top:.5rem">${codeEl}</pre>`;
       const status = html`<small></small>`;
@@ -403,14 +415,35 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
           return;
         }
         const t = templates.find(t => t.label === tplPick?.value) ?? templates[0];
-        const view = rs => ({datatype_id: id, n_rows: rows.length, ...form.value, rows: withFlags(rs)});
+        const moreRow = n => ({_more: true, datapoint_name:
+        `… ${n.toLocaleString()} more (included when you copy or download)`});
+        const shorten = grp => grp.length > PREVIEW_ROWS + 1
+            ? [...grp.slice(0, PREVIEW_ROWS), moreRow(grp.length - PREVIEW_ROWS)] : grp;
 
-        full = Mustache.render(t.text, view(rows)).trim();
-        const preview = rows.length <= PREVIEW_ROWS + 1 ? full
-          : Mustache.render(t.text, view([
-              ...rows.slice(0, PREVIEW_ROWS),
-              {datapoint_name: `… ${(rows.length - PREVIEW_ROWS).toLocaleString()} more (included when you copy or download)`}
-            ])).trim();
+        // by_<param>: one group per chosen value, with only the rows that have it
+        const view = preview => {
+            const v = {datatype_id: id, n_rows: rows.length, ...form.value,
+                    rows: withFlags(preview ? shorten(rows) : rows)};
+            for (const [key, s] of grouped) {
+            v[`by_${key}`] = asArray(form.value[key]).map(value => {
+                const grp = rows.filter(r => listOf(r[s.per_row]).includes(value));
+                return {value, n_rows: grp.length, rows: withFlags(preview ? shorten(grp) : grp)};
+            }).filter(g => g.n_rows > 0);
+            }
+            return v;
+        };
+
+        full = Mustache.render(t.text, view(false)).trim();
+        const preview = rows.length <= PREVIEW_ROWS + 1 ? full : Mustache.render(t.text, view(true)).trim();
+
+        // "canopy trees: 2 of 2 · slash depth: 1 of 2"
+        avail.replaceChildren();
+        for (const [key, s] of grouped) {
+            const chosen = asArray(form.value[key]);
+            avail.append(el("small", {textContent: chosen.length
+            ? chosen.map(c => `${pretty(c)}: ${rows.filter(r => listOf(r[s.per_row]).includes(c)).length} of ${rows.length}`).join(" · ")
+            : `Choose at least one option under "${s.label ?? key}".`}));
+        }
         codeEl.textContent = preview;
 
         const ext   = ({bash: "sh", r: "R", python: "py"})[t.language] ?? "txt";
@@ -431,6 +464,7 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
 
       const section = html`<section style="margin-bottom:2rem">
         ${headings ? html`<h3>${m.name ?? id}</h3>` : ""}
+        ${avail}
         ${form}
         ${tplPick ?? ""}
         <div>${copy} ${dlSlot} ${status}</div>
