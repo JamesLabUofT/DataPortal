@@ -14,18 +14,21 @@ shared: # REQUIRED
   date: Acquisition_date
   project_id: Project_IDs
 
+lookups:
+  Components:
+    from_columns: # a component is available when its column(s) are filled
+      raw: "{{Raw_data_path}}/{{Raw_data_folder_name}}" # needs both columns
+      unprocessed: Unprocessed_ptx_path
+      denoised_las: Denoised_las_path
+      denoised_ptx: Denoised_ptx_path
+      voxel_5cm: Voxelised_5cm_path
+
 # ── Data-type-specific columns (all optional) ──
 columns:
   Sensor:
     type: category
     filter: multiselect
     description: Scanner model used for acquisition
-  Raw_data_folder_name:
-    type: text
-    visibility: hidden
-  Raw_data_path:
-    type: path
-    visibility: hidden
   Raw_project_name:
     type: text
     label: Raw project name
@@ -42,29 +45,30 @@ columns:
   Voxelised_5cm_path:
     type: path
     description: Path to the denoised, normalised and ground removed voxelised point cloud.
-    label: Voxel path
+    label: Voxelized path
+  Components:
+    type: list
+    filter: multiselect
+    label: Files available
 
 # ── Display (optional) ────────────────────────────────────
 display:
-  table: [Plot_name, Scan_name, Acquisition_date, Sensor]
+  table: [Plot_name, Scan_name, Acquisition_date, Sensor, Components]
   popup: "{{Scan_name}} · {{Acquisition_date}} · {{Sensor}}"
 
 # ── Data access: code chunk generation ────────────────────
 access:
-  params: # inputs the user picks; values appear in the chunk
-    product:
-      label: Data product
-      type: select
-      options: [raw, unprocessed, voxelized]
-      default: voxelized
+  params:
+    components:
+      label: Files to pull
+      type: multiselect
+      per_row: Components
+      default: [voxel_5cm]
     dest_dir:
       label: Destination folder on the server
       type: text
       default: ~/tls_pull
-  templates: # one tab per template on the page
+  templates:
     - label: Bash
       file: template.sh
       language: bash
-    - label: R
-      file: template.R
-      language: r

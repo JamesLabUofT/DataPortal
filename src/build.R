@@ -387,7 +387,9 @@ read_datatype <- function(dir, plots) {
   s <- composed$s
   d <- composed$d
   
-  d <- apply_lookups(s, d, yml_path, dir)
+    looked_up <- apply_lookups(s, d, yml_path, dir)
+  s <- looked_up$s
+  d <- looked_up$d
 
   # -- shared mapping
   smap <- check_mapping(s$shared, SHARED_KEYS, d, yml_path, "shared")
@@ -543,11 +545,56 @@ read_datatype <- function(dir, plots) {
        colspec = colspec, links = links)
 }
 
-# lookups: NewColumn: {from: Col, values: {value: [a, b], ...}}
-# Adds NewColumn = "a;b" based on Col. A filled cell in the CSV's own NewColumn wins.
+# lookups: NewColumn:
+#   from: Col + values: {value: [a, b]}  -> list taken from another column's value
+#   from_columns: {comp: Col or "{{A}}/{{B}}"} -> list of components whose columns are filled;
+#                 each component's filled-in text is kept in a hidden "NewColumn:comp" column
+# A filled cell in the CSV's own NewColumn always wins.
 apply_lookups <- function(s, d, yml_path, dir) {
+  filled <- function(x) !is.na(x) & str_trim(x) != "" & !x %in% MISSING_TOKENS
+
   for (name in names(s$lookups %||% list())) {
-    lk   <- s$lookups[[name]]
+    lk  <- s$lookups[[name]]
+    own <- if (name %in% names(d)) d[[name]] else NA_character_
+
+    if (!is.null(lk$from_columns)) {
+      have <- list()
+      for (comp in names(lk$from_columns)) {
+        spec <- as.character(lk$from_columns[[comp]])
+        is_tpl <- str_detect(spec, fixed("{{"))
+        cols <- if (is_tpl) str_match_all(spec, "\\{\\{([^}]+)\\}\\}")[[1]][, 2] else spec
+
+        miss <- setdiff(cols, names(d))
+        for (m in miss) {
+          err(yml_path, glue('lookups.{name}.from_columns.{comp}: column "{m}" is not in the CSV.{suggest(m, names(d))}'))
+        }
+        if (length(miss)) next
+
+        ok  <- Reduce(`&`, lapply(cols, \(c) filled(d[[c]])))
+        src <- rep(spec, nrow(d))
+        if (is_tpl) {
+          for (c in cols) src <- str_replace_all(src, fixed(paste0("{{", c, "}}")), coalesce(d[[c]], ""))
+        } else {
+          src <- d[[spec]]
+        }
+        src[!ok] <- NA
+
+        src_col <- paste0(name, ":", comp)          # e.g. "Components:raw"
+        d[[src_col]] <- src
+        s$columns[[src_col]] <- list(type = "text", filter = "none", visibility = "hidden")
+        have[[comp]] <- ok
+      }
+
+      avail <- if (length(have)) {
+        m <- do.call(cbind, have)
+        apply(m, 1, \(r) paste(colnames(m)[r], collapse = ";"))
+      } else rep("", nrow(d))
+      avail[avail == ""] <- NA
+      d[[name]] <- coalesce(own, avail)
+      next
+    }
+
+    # ---- from: value lookup (vegetation protocols)
     from <- lk$from %||% ""
     if (!from %in% names(d)) {
       err(yml_path, glue('lookups.{name}: `from` column "{from}" is not in the CSV.{suggest(from, names(d))}'))
@@ -559,10 +606,9 @@ apply_lookups <- function(s, d, yml_path, dir) {
     for (u in unique(key[unknown])) {
       warn(dir, glue('lookups.{name}: no entry for {from} = "{u}", so those rows get no {name} ({rows_at(d, unknown & key == u)})'))
     }
-    own <- if (name %in% names(d)) d[[name]] else NA_character_
     d[[name]] <- coalesce(own, unname(table[key]))
   }
-  d
+  list(s = s, d = d)
 }
 
 # ---- 5. Projects ----------------------------------------------------------------

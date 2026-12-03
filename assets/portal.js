@@ -426,7 +426,13 @@ export function makePortal({d3, Inputs, html, DOM, leaflet, Mustache}) {
                     rows: withFlags(preview ? shorten(rows) : rows)};
             for (const [key, s] of grouped) {
             v[`by_${key}`] = asArray(form.value[key]).map(value => {
-                const grp = rows.filter(r => listOf(r[s.per_row]).includes(value));
+                            // rows that have this value; `source` = that component's filled-in path (if any)
+                let grp = rows
+                  .filter(r => listOf(r[s.per_row]).includes(value))
+                  .map(r => ({...r, source: r[`${s.per_row}:${value}`] ?? ""}));
+                // several scans can share one source (e.g. a raw folder): list each source once
+                const seen = new Set();
+                grp = grp.filter(r => !r.source || (!seen.has(r.source) && seen.add(r.source)));
                 return {value, n_rows: grp.length, rows: withFlags(preview ? shorten(grp) : grp)};
             }).filter(g => g.n_rows > 0);
             }
