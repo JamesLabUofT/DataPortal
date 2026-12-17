@@ -5,7 +5,7 @@ schema_version: 1 # lets you change the format later without breaking old files
 id: tls_lidar # unique, lowercase, no spaces; used in URLs and file names
 name: Terrestrial lidar # shown in the navbar and page titles
 description: >
-  Terrestrial laser scans of forest plots, raw files, pre-processed and post-processed files.
+  Terrestrial lidar scans of forest plots. Includes raw files, pre-processed and post-processed files, as well as panorama images.
 files: "*.csv" # which CSVs in this folder are metadata
 # ── Shared dictionary: portal attribute → YOUR column name ──
 shared: # REQUIRED
